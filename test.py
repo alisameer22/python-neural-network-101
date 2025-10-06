@@ -1,19 +1,21 @@
 import numpy as np
+import requests
+import json
+from datetime import datetime, timedelta
 
-class NeuralNetwork:
+class StockPredictor:
     """
-    A neural network implementation from scratch using only NumPy.
-    Supports multiple hidden layers with customizable activation functions.
+    Stock price prediction using neural network from scratch.
+    Uses historical price data to predict future prices.
     """
     
-    def __init__(self, layer_sizes, learning_rate=0.01):
+    def __init__(self, layer_sizes, learning_rate=0.001):
         """
-        Initialize the neural network.
+        Initialize the stock predictor neural network.
         
         Args:
-            layer_sizes: List of integers representing neurons in each layer
-                        e.g., [2, 4, 3, 1] means 2 inputs, 2 hidden layers (4 and 3 neurons), 1 output
-            learning_rate: Learning rate for gradient descent
+            layer_sizes: List of neurons per layer (e.g., [10, 20, 10, 1])
+            learning_rate: Learning rate for training
         """
         self.layer_sizes = layer_sizes
         self.learning_rate = learning_rate
@@ -23,232 +25,314 @@ class NeuralNetwork:
         self.weights = []
         self.biases = []
         
-        # He initialization for weights
         for i in range(self.num_layers - 1):
             w = np.random.randn(layer_sizes[i], layer_sizes[i+1]) * np.sqrt(2.0 / layer_sizes[i])
             b = np.zeros((1, layer_sizes[i+1]))
             self.weights.append(w)
             self.biases.append(b)
     
-    # Activation functions
-    def sigmoid(self, z):
-        """Sigmoid activation function"""
-        return 1 / (1 + np.exp(-np.clip(z, -500, 500)))
-    
-    def sigmoid_derivative(self, z):
-        """Derivative of sigmoid function"""
-        s = self.sigmoid(z)
-        return s * (1 - s)
-    
     def relu(self, z):
-        """ReLU activation function"""
+        """ReLU activation"""
         return np.maximum(0, z)
     
     def relu_derivative(self, z):
-        """Derivative of ReLU function"""
+        """ReLU derivative"""
         return (z > 0).astype(float)
     
-    def tanh(self, z):
-        """Tanh activation function"""
-        return np.tanh(z)
+    def linear(self, z):
+        """Linear activation for output layer"""
+        return z
     
-    def tanh_derivative(self, z):
-        """Derivative of tanh function"""
-        return 1 - np.tanh(z) ** 2
-    
-    def softmax(self, z):
-        """Softmax activation function for output layer"""
-        exp_z = np.exp(z - np.max(z, axis=1, keepdims=True))
-        return exp_z / np.sum(exp_z, axis=1, keepdims=True)
-    
-    def forward_propagation(self, X, activation='relu'):
-        """
-        Perform forward propagation through the network.
-        
-        Args:
-            X: Input data of shape (batch_size, input_features)
-            activation: Activation function to use ('relu', 'sigmoid', 'tanh')
-        
-        Returns:
-            Output of the network
-        """
+    def forward_propagation(self, X):
+        """Forward pass through network"""
         self.activations = [X]
         self.z_values = []
         
         A = X
         
-        # Forward pass through all layers except the last
+        # Hidden layers with ReLU
         for i in range(self.num_layers - 2):
             Z = np.dot(A, self.weights[i]) + self.biases[i]
             self.z_values.append(Z)
-            
-            if activation == 'relu':
-                A = self.relu(Z)
-            elif activation == 'sigmoid':
-                A = self.sigmoid(Z)
-            elif activation == 'tanh':
-                A = self.tanh(Z)
-            
+            A = self.relu(Z)
             self.activations.append(A)
         
-        # Output layer (sigmoid for binary, linear for regression)
+        # Output layer (linear for regression)
         Z = np.dot(A, self.weights[-1]) + self.biases[-1]
         self.z_values.append(Z)
-        A = self.sigmoid(Z)  # Use sigmoid for binary classification
+        A = self.linear(Z)
         self.activations.append(A)
         
         return A
     
-    def backward_propagation(self, X, y, activation='relu'):
-        """
-        Perform backpropagation to compute gradients.
-        
-        Args:
-            X: Input data
-            y: True labels
-            activation: Activation function used in forward pass
-        """
+    def backward_propagation(self, X, y):
+        """Backpropagation to compute gradients"""
         m = X.shape[0]
         
-        # Initialize gradient storage
         dW = [None] * (self.num_layers - 1)
         db = [None] * (self.num_layers - 1)
         
-        # Output layer gradient
-        dZ = self.activations[-1] - y
-        dW[-1] = np.dot(self.activations[-2].T, dZ) / m
-        db[-1] = np.sum(dZ, axis=0, keepdims=True) / m
+        # Output layer gradient (MSE derivative)
+        dZ = (self.activations[-1] - y) / m
+        dW[-1] = np.dot(self.activations[-2].T, dZ)
+        db[-1] = np.sum(dZ, axis=0, keepdims=True)
         
-        # Backpropagate through hidden layers
+        # Hidden layers
         for i in range(self.num_layers - 3, -1, -1):
             dA = np.dot(dZ, self.weights[i+1].T)
-            
-            if activation == 'relu':
-                dZ = dA * self.relu_derivative(self.z_values[i])
-            elif activation == 'sigmoid':
-                dZ = dA * self.sigmoid_derivative(self.z_values[i])
-            elif activation == 'tanh':
-                dZ = dA * self.tanh_derivative(self.z_values[i])
-            
-            dW[i] = np.dot(self.activations[i].T, dZ) / m
-            db[i] = np.sum(dZ, axis=0, keepdims=True) / m
+            dZ = dA * self.relu_derivative(self.z_values[i])
+            dW[i] = np.dot(self.activations[i].T, dZ)
+            db[i] = np.sum(dZ, axis=0, keepdims=True)
         
-        # Update weights and biases
+        # Update weights with gradient clipping
         for i in range(self.num_layers - 1):
+            dW[i] = np.clip(dW[i], -1, 1)
+            db[i] = np.clip(db[i], -1, 1)
             self.weights[i] -= self.learning_rate * dW[i]
             self.biases[i] -= self.learning_rate * db[i]
     
     def compute_loss(self, y_true, y_pred):
-        """
-        Compute binary cross-entropy loss.
-        
-        Args:
-            y_true: True labels
-            y_pred: Predicted labels
-        
-        Returns:
-            Loss value
-        """
-        m = y_true.shape[0]
-        # Clip predictions to avoid log(0)
-        y_pred = np.clip(y_pred, 1e-15, 1 - 1e-15)
-        loss = -np.sum(y_true * np.log(y_pred) + (1 - y_true) * np.log(1 - y_pred)) / m
-        return loss
+        """Mean Squared Error loss"""
+        return np.mean((y_true - y_pred) ** 2)
     
-    def train(self, X, y, epochs=1000, activation='relu', verbose=True):
-        """
-        Train the neural network.
-        
-        Args:
-            X: Training data
-            y: Training labels
-            epochs: Number of training iterations
-            activation: Activation function to use
-            verbose: Whether to print training progress
-        """
+    def train(self, X, y, epochs=1000, verbose=True):
+        """Train the network"""
         losses = []
         
         for epoch in range(epochs):
-            # Forward propagation
-            y_pred = self.forward_propagation(X, activation)
-            
-            # Compute loss
+            y_pred = self.forward_propagation(X)
             loss = self.compute_loss(y, y_pred)
             losses.append(loss)
             
-            # Backward propagation
-            self.backward_propagation(X, y, activation)
+            self.backward_propagation(X, y)
             
-            # Print progress
             if verbose and (epoch % 100 == 0 or epoch == epochs - 1):
-                print(f"Epoch {epoch}/{epochs} - Loss: {loss:.6f}")
+                print(f"Epoch {epoch}/{epochs} - Loss (MSE): {loss:.6f}")
         
         return losses
     
-    def predict(self, X, activation='relu', threshold=0.5):
-        """
-        Make predictions on new data.
-        
-        Args:
-            X: Input data
-            activation: Activation function to use
-            threshold: Decision threshold for binary classification
-        
-        Returns:
-            Binary predictions
-        """
-        y_pred = self.forward_propagation(X, activation)
-        return (y_pred >= threshold).astype(int)
+    def predict(self, X):
+        """Make predictions"""
+        return self.forward_propagation(X)
+
+
+class StockDataProcessor:
+    """
+    Handles stock data fetching and preprocessing.
+    """
     
-    def predict_proba(self, X, activation='relu'):
+    def __init__(self, symbol="AAPL"):
+        self.symbol = symbol
+        self.data = None
+        self.scaler_params = {}
+    
+    def fetch_stock_data(self, days=365):
         """
-        Get probability predictions.
+        Fetch historical stock data.
+        Uses Alpha Vantage free API (requires API key) or generates synthetic data.
+        
+        For real data, get free API key from: https://www.alphavantage.co/support/#api-key
+        """
+        print(f"Fetching data for {self.symbol}...")
+        
+        # For demo purposes, generate synthetic stock data
+        # In production, replace this with real API calls
+        np.random.seed(42)
+        
+        dates = []
+        prices = []
+        
+        base_price = 150.0
+        trend = 0.001  # Slight upward trend
+        
+        for i in range(days):
+            date = datetime.now() - timedelta(days=days-i)
+            dates.append(date.strftime('%Y-%m-%d'))
+            
+            # Simulate stock movement: trend + random walk + noise
+            base_price += np.random.randn() * 2 + trend * base_price
+            base_price = max(10, base_price)  # Prevent negative prices
+            
+            prices.append(base_price)
+        
+        self.data = {
+            'dates': dates,
+            'prices': prices
+        }
+        
+        print(f"Fetched {len(prices)} days of data")
+        return self.data
+    
+    def normalize_data(self, data):
+        """Normalize data to [0, 1] range"""
+        min_val = np.min(data)
+        max_val = np.max(data)
+        self.scaler_params = {'min': min_val, 'max': max_val}
+        return (data - min_val) / (max_val - min_val)
+    
+    def denormalize_data(self, normalized_data):
+        """Convert normalized data back to original scale"""
+        min_val = self.scaler_params['min']
+        max_val = self.scaler_params['max']
+        return normalized_data * (max_val - min_val) + min_val
+    
+    def create_sequences(self, data, lookback=10):
+        """
+        Create input-output sequences for training.
         
         Args:
-            X: Input data
-            activation: Activation function to use
+            data: Price data
+            lookback: Number of previous days to use for prediction
         
         Returns:
-            Probability predictions
+            X: Input sequences (past prices)
+            y: Output values (next day price)
         """
-        return self.forward_propagation(X, activation)
+        X, y = [], []
+        
+        for i in range(len(data) - lookback):
+            X.append(data[i:i+lookback])
+            y.append(data[i+lookback])
+        
+        return np.array(X), np.array(y).reshape(-1, 1)
+    
+    def prepare_data(self, lookback=10, train_split=0.8):
+        """
+        Prepare data for training.
+        
+        Args:
+            lookback: Number of days to look back
+            train_split: Fraction of data for training
+        
+        Returns:
+            X_train, y_train, X_test, y_test
+        """
+        if self.data is None:
+            self.fetch_stock_data()
+        
+        prices = np.array(self.data['prices'])
+        
+        # Normalize prices
+        normalized_prices = self.normalize_data(prices)
+        
+        # Create sequences
+        X, y = self.create_sequences(normalized_prices, lookback)
+        
+        # Split into train and test
+        split_idx = int(len(X) * train_split)
+        
+        X_train = X[:split_idx]
+        y_train = y[:split_idx]
+        X_test = X[split_idx:]
+        y_test = y[split_idx:]
+        
+        print(f"\nData prepared:")
+        print(f"Training samples: {len(X_train)}")
+        print(f"Testing samples: {len(X_test)}")
+        print(f"Lookback window: {lookback} days")
+        
+        return X_train, y_train, X_test, y_test
 
 
-# Example usage: XOR problem
+def calculate_metrics(y_true, y_pred):
+    """Calculate prediction metrics"""
+    mse = np.mean((y_true - y_pred) ** 2)
+    rmse = np.sqrt(mse)
+    mae = np.mean(np.abs(y_true - y_pred))
+    
+    # Mean Absolute Percentage Error
+    mape = np.mean(np.abs((y_true - y_pred) / y_true)) * 100
+    
+    return {
+        'MSE': mse,
+        'RMSE': rmse,
+        'MAE': mae,
+        'MAPE': mape
+    }
+
+
 if __name__ == "__main__":
-    print("="*50)
-    print("Neural Network from Scratch - XOR Problem")
-    print("="*50)
+    print("=" * 60)
+    print("Stock Price Predictor - Neural Network from Scratch")
+    print("=" * 60)
     
-    # XOR dataset
-    X = np.array([[0, 0],
-                  [0, 1],
-                  [1, 0],
-                  [1, 1]])
+    # Configuration
+    SYMBOL = "AAPL"
+    LOOKBACK = 10  # Use 10 days to predict next day
+    EPOCHS = 1000
+    LEARNING_RATE = 0.001
     
-    y = np.array([[0],
-                  [1],
-                  [1],
-                  [0]])
+    # Step 1: Prepare data
+    print("\n[Step 1] Preparing data...")
+    processor = StockDataProcessor(SYMBOL)
+    X_train, y_train, X_test, y_test = processor.prepare_data(
+        lookback=LOOKBACK, 
+        train_split=0.8
+    )
     
-    # Create neural network: 2 inputs -> 4 hidden -> 1 output
-    nn = NeuralNetwork(layer_sizes=[2, 4, 1], learning_rate=0.5)
+    # Step 2: Create and train model
+    print("\n[Step 2] Creating neural network...")
+    layer_sizes = [LOOKBACK, 20, 10, 1]  # Input -> Hidden layers -> Output
+    model = StockPredictor(layer_sizes, learning_rate=LEARNING_RATE)
     
-    # Train the network
-    print("\nTraining...")
-    losses = nn.train(X, y, epochs=5000, activation='relu', verbose=True)
+    print("\n[Step 3] Training model...")
+    losses = model.train(X_train, y_train, epochs=EPOCHS, verbose=True)
     
-    # Test predictions
-    print("\n" + "="*50)
-    print("Testing on training data:")
-    print("="*50)
-    predictions = nn.predict(X, activation='relu')
-    probabilities = nn.predict_proba(X, activation='relu')
+    # Step 3: Evaluate on test set
+    print("\n[Step 4] Evaluating on test set...")
+    y_pred_test = model.predict(X_test)
     
-    for i in range(len(X)):
-        print(f"Input: {X[i]} -> Predicted: {predictions[i][0]}, "
-              f"Probability: {probabilities[i][0]:.4f}, True: {y[i][0]}")
+    # Denormalize predictions for actual prices
+    y_test_actual = processor.denormalize_data(y_test)
+    y_pred_actual = processor.denormalize_data(y_pred_test)
     
-    # Calculate accuracy
-    accuracy = np.mean(predictions == y)
-    print(f"\nAccuracy: {accuracy * 100:.2f}%")
+    metrics = calculate_metrics(y_test_actual, y_pred_actual)
+    
+    print("\n" + "=" * 60)
+    print("Test Set Performance:")
+    print("=" * 60)
+    print(f"Root Mean Squared Error: ${metrics['RMSE']:.2f}")
+    print(f"Mean Absolute Error: ${metrics['MAE']:.2f}")
+    print(f"Mean Absolute Percentage Error: {metrics['MAPE']:.2f}%")
+    
+    # Show some predictions
+    print("\n" + "=" * 60)
+    print("Sample Predictions (Last 5 days):")
+    print("=" * 60)
+    print(f"{'Actual Price':<15} {'Predicted Price':<15} {'Difference':<15}")
+    print("-" * 60)
+    
+    for i in range(max(0, len(y_test_actual) - 5), len(y_test_actual)):
+        actual = y_test_actual[i][0]
+        predicted = y_pred_actual[i][0]
+        diff = actual - predicted
+        print(f"${actual:<14.2f} ${predicted:<14.2f} ${diff:<14.2f}")
+    
+    # Predict next day
+    print("\n" + "=" * 60)
+    print("Future Prediction:")
+    print("=" * 60)
+    
+    # Use last 10 days from all data to predict tomorrow
+    last_sequence = processor.normalize_data(
+        np.array(processor.data['prices'][-LOOKBACK:])
+    ).reshape(1, -1)
+    
+    next_day_normalized = model.predict(last_sequence)
+    next_day_price = processor.denormalize_data(next_day_normalized)[0][0]
+    
+    current_price = processor.data['prices'][-1]
+    price_change = next_day_price - current_price
+    percent_change = (price_change / current_price) * 100
+    
+    print(f"Current Price: ${current_price:.2f}")
+    print(f"Predicted Next Day: ${next_day_price:.2f}")
+    print(f"Expected Change: ${price_change:.2f} ({percent_change:+.2f}%)")
+    
+    print("\n" + "=" * 60)
+    print("Note: This uses synthetic data for demonstration.")
+    print("For real trading, use actual market data from APIs like:")
+    print("- Alpha Vantage (https://www.alphavantage.co)")
+    print("- Yahoo Finance")
+    print("- Financial data providers")
+    print("=" * 60)
